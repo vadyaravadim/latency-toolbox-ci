@@ -1,6 +1,10 @@
 name: pipeline
 on:
   workflow_call:
+    inputs:
+      version:
+        required: false
+        type: string
     secrets:
       NUGET_API_KEY:
         required: false
@@ -158,7 +162,6 @@ jobs:
     timeout-minutes: 15
     env:
       SCRIPT: ${{ github.event.repository.name }}.ps1
-      CHANGELOG: CHANGELOG.md
       NOTES: RELEASE_NOTES.md
       SUMS: SHA256SUMS.txt
       TAG_PREFIX: v
@@ -197,57 +200,51 @@ jobs:
       - name: Load the pinned PowerShellGet
         shell: pwsh
         run: (Import-Module $env:MODULE_PSD1 -PassThru).Version.ToString()
-      - name: Read the version from the newest CHANGELOG section
+      - name: Validate the release version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          VERSION=$(awk '/^## \[/ && !/^## \[Unreleased\]/ { sub(/^## \[/, ""); sub(/\].*/, ""); print; exit }' "$CHANGELOG")
-          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::The newest section of $CHANGELOG must be '## [X.Y.Z] - YYYY-MM-DD', got '[$VERSION]'."
+          if [[ ! "$INPUT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The release needs a version input like 1.2.0, got '$INPUT_VERSION'. Run release.yml with the version input."
             exit 1
           fi
-          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
-          echo "TAG=$TAG_PREFIX$VERSION" >> "$GITHUB_ENV"
+          echo "VERSION=$INPUT_VERSION" >> "$GITHUB_ENV"
+          echo "TAG=$TAG_PREFIX$INPUT_VERSION" >> "$GITHUB_ENV"
       - name: Check the version is not released yet
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAGGED=$(git rev-parse -q --verify "refs/tags/$TAG^{commit}" || true)
           if [ -n "$TAGGED" ] && [ "$TAGGED" != "$GITHUB_SHA" ]; then
-            echo "::error::$TAG already points at $TAGGED, not at $GITHUB_SHA. If $VERSION is released, add a new $CHANGELOG section; a hand-pushed tag burns the version - release the next one."
+            echo "::error::$TAG already points at $TAGGED, not at $GITHUB_SHA. If $VERSION is released, run the release with a higher version; a hand-pushed tag burns the version - release the next one."
             exit 1
           fi
           HIGHEST=$(git tag --list "${TAG_PREFIX}[0-9]*" | sort -V | tail -n 1)
           if [ -n "$HIGHEST" ] && [ "$(printf '%s\n' "$HIGHEST" "$TAG" | sort -V | tail -n 1)" != "$TAG" ]; then
-            echo "::error::$TAG is lower than $HIGHEST, the highest released version: the newest $CHANGELOG section needs a higher one."
+            echo "::error::$TAG is lower than $HIGHEST, the highest released version: run the release with a higher version."
             exit 1
           fi
           if VIEW=$(gh release view "$TAG" 2>&1); then
-            echo "::error::$TAG already has a GitHub release. If it is a draft left by a cancelled run, delete it and re-run; otherwise add a new $CHANGELOG section."
+            echo "::error::$TAG already has a GitHub release. If it is a draft left by a cancelled run, delete it and re-run; otherwise run the release with a higher version."
             exit 1
           elif [ "$VIEW" != "release not found" ]; then
             echo "::error::Could not check whether $TAG has a GitHub release: $VIEW"
             exit 1
           fi
-      - name: Extract release notes from CHANGELOG
-        # Release notes are hand-written on purpose. `--generate-notes` lists
-        # merged PRs, and these repos land nearly everything as direct commits to
-        # main, so it produced a body holding nothing but a compare link.
+      - name: Generate release notes from merged pull requests
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          awk -v ver="$VERSION" '
-            index($0, "## [" ver "]") == 1 { f = 1; next }
-            f && (/^## \[/ || /^\[[^]]+\]: /) { exit }
-            f { print }
-          ' "$CHANGELOG" > "$NOTES"
-          if ! grep -q '[^[:space:]]' "$NOTES"; then
-            echo "::error::The '## [$VERSION]' section of $CHANGELOG is empty."
+          PREV=$(git describe --tags --abbrev=0 --match "${TAG_PREFIX}[0-9]*" "$GITHUB_SHA^" || true)
+          if [ -n "$PREV" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$TAG" -f target_commitish="$GITHUB_SHA" -f previous_tag_name="$PREV" --jq .body > "$NOTES"
+          else
+            gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$TAG" -f target_commitish="$GITHUB_SHA" --jq .body > "$NOTES"
+          fi
+          if ! grep -Eq '/pull/[0-9]+' "$NOTES"; then
+            echo "::error::The generated notes hold no merged pull request since ${PREV:-the first commit}: land changes through pull requests before releasing."
             exit 1
           fi
-          PREV=$(git describe --tags --abbrev=0 --match "${TAG_PREFIX}[0-9]*" "$GITHUB_SHA^")
-          COMPARE="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$PREV...$TAG"
-          if ! grep -qxF "[$VERSION]: $COMPARE" "$CHANGELOG"; then
-            echo "::error::$CHANGELOG has no '[$VERSION]: $COMPARE' link at the bottom."
-            exit 1
-          fi
-          printf '\n**Full Changelog**: %s\n' "$COMPARE" >> "$NOTES"
       - name: Stamp the version into PSScriptInfo
         run: |
           sed -i "s/^\.VERSION .*/.VERSION $VERSION/" "$SCRIPT"
