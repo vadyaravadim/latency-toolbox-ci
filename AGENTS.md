@@ -67,18 +67,22 @@ pinned PowerShellGet" imports it once before anything is written, so a dispatch 
 PackageManagement still comes from the image's PowerShell.
 
 **The ruleset "main" of this repo and of each script repo requires `ci / psanalyzer`, `ci / ascii`,
-`ci / pester (5.1)` and `ci / pester (runner)` from GitHub Actions before `main` moves.** A commit made on
-`main` itself is rejected; a branch whose `ci` passed and that is up to date with `main` can be merged, a
-local `--no-ff` merge included. A name is the caller's job `ci` plus a job here, the Pester one from its
-`name:` and the leg's `ps`. Renaming one of them makes every push to `main` fail until the ruleset lists the
-new name: swap it in this repo's ruleset right before pushing the rename here, and in each script repo's
-right before pushing its pin bump. A new blocking job or leg gates nothing until it is added to all seven
+`ci / pester (5.1)` and `ci / pester (runner)` from GitHub Actions before `main` moves, and the
+`pull_request` rule requires every change to land through a pull request.** A commit made on `main` itself
+is rejected, and so is any direct push, a local merge included: merge the pull request on GitHub
+(`gh pr merge`); the branch must be up to date with `main` (strict checks). A commit made on `main` locally
+goes to a branch first (`git push origin main:<branch>`), then through a pull request. A name is the
+caller's job `ci` plus a job here, the Pester one from its `name:` and the leg's `ps`. Renaming one of them
+makes every merge to `main` fail until the ruleset lists the new name: swap it in this repo's ruleset right
+before the rename pull request merges, and in each script repo's right before its pin-bump pull request
+merges. A new blocking job or leg gates nothing until it is added to all seven
 rulesets. The preview leg stays out: it is red without blocking, and its name moves with its pin.
 
 **Release a version here only after `ci` is green on that commit AND a script repo branch pinned to it has
 passed `ci` and a branch dispatch of its `release.yml` failed at the `release` environment ("is not allowed to
-deploy to release") with every gate job green.** Merge the branch into `main` with `--ff-only`, so the tag
-lands on the probed commit, then `gh release create vX.Y.Z --target <sha> --title vX.Y.Z --generate-notes`.
+deploy to release") with every gate job green.** Merge this repo's change pull request on GitHub with a
+merge commit (`gh pr merge --merge`), so the probed commit stays on `main`, then tag that commit:
+`gh release create vX.Y.Z --target <sha> --title vX.Y.Z --generate-notes`.
 After each pin bump a dispatch on `main` with an already-released version must stop at "Check the version is
 not released yet"; a dispatch with a new higher version is a real release.
 
