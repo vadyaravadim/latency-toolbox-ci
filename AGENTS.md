@@ -6,27 +6,29 @@ Maintainer notes for coding agents and the maintainer. Contributors start with
 The shared CI and release pipeline of the six RigPolice Latency Toolbox scripts (cpu-parking-disabler,
 msi-mode-utility, remove-hidden-devices, gamedvr-fso-disabler, timer-resolution-utility,
 interrupt-affinity-utility). Each calls `.github/workflows/pipeline.yml` from two thin workflows: `ci.yml`
-(push and pull request, `contents: read`) and `release.yml` (dispatch; `contents`, `id-token` and
+(push to `main` and pull request, `contents: read`) and `release.yml` (push of a `v*` tag; `contents`, `id-token` and
 `attestations` write; passes `NUGET_API_KEY`). Both are pinned to the same full SHA of a tagged commit here,
 with the version as a comment. This repo runs its own pipeline too (`ci.yml` calls `./.github/workflows/pipeline.yml`).
 
-**Nothing - tag, release, Gallery version, attestation - is written before every gate passed on the same
-commit.** The `release` job `needs:` `psanalyzer`, `ascii` and `pester` and runs only on `workflow_dispatch`.
-"Check the Gallery key is passed" stays the FIRST release step, before attest: `NUGET_API_KEY` has to be
-`required: false` because `ci.yml` calls the same file without it, so this step is what makes a missing
-mapping fail before anything is written.
+**Nothing - release, Gallery version, attestation - is written before every gate passed on the tagged
+commit.** The `release` job `needs:` `psanalyzer`, `ascii` and `pester` and runs only for a tag. The tag itself
+comes first and cannot be moved or deleted, so a tag on a commit whose gates fail burns that version: tag only a
+commit of `main` whose `ci` is green. "Check the Gallery key is passed" stays the FIRST release step, before
+attest: `NUGET_API_KEY` has to be `required: false` because `ci.yml` calls the same file without it, so this
+step is what makes a missing mapping fail before anything is written.
 
 **The `release` job declares no `permissions`: it takes the caller's grant.** A job that asks for more than
 the caller grants fails the run at startup, and the docs do not exempt a job skipped by `if`.
 
-**The `release` job runs in the calling repository's `release` environment, which only `main` may use.** Each
+**The `release` job runs in the calling repository's `release` environment, which only `v*` tags may use.** Each
 script repo keeps `NUGET_API_KEY` there and no repository secret of that name; `release.yml` still passes it
-by name. A dispatch from any other branch fails at the environment before the first step, so "Release only
-from main" is the backstop for a repo whose environment is missing (a run creates a missing environment
-without rules). Create the environment in every new caller with the custom branch policy `main`. The policy
-binds administrators too: "Allow administrators to bypass configured protection rules" only lets an admin start
-a job that waits for a reviewer or a wait timer, and these environments have neither, so the box stays at its
-default. Untick it if a reviewer or a timer is ever added.
+by name. Create the environment in every new caller with the custom tag policy `v*` (a run creates a missing
+environment without rules). The ruleset "release tag creation" lets only the maintainer create a `v*` tag, which
+is what keeps the key from everyone else: a tag runs the workflows of its own commit, whatever branch it is on.
+"Require a commit from main" stops a release from a commit that is not on `main`. The policy binds administrators
+too: "Allow administrators to bypass configured protection rules" only lets an admin start a job that waits for
+a reviewer or a wait timer, and these environments have neither, so the box stays at its default. Untick it if a
+reviewer or a timer is ever added.
 
 **The Pester job skips at step level when the repo has no `*.Tests.ps1`, never at job level.** A skipped job
 would skip the release too (`needs:`). Pester itself exits 1 on zero test files.
@@ -36,9 +38,9 @@ defaults are the caller's.** Files of this repo come only from the second checko
 `job.workflow_repository` / `job.workflow_sha` into the `CENTRAL_DIR` path. A `./` path would resolve against
 the caller's workspace.
 
-**The script is `<repo name>.ps1`, taken from `github.event.repository.name`.** The only input is
-`version`, passed by the caller's `release.yml` dispatch; `ci.yml` calls without it. A missing or non-`X.Y.Z`
-value fails the release before anything is written.
+**The script is `<repo name>.ps1`, taken from `github.event.repository.name`, and the version is the pushed tag
+without its `v`.** The pipeline has no inputs. A tag that is not `vX.Y.Z`, or is lower than the highest version
+tag, fails the release before anything is written.
 
 **`PSScriptAnalyzerSettings.psd1` is the family file.** Each script repo keeps a byte-identical copy and the
 lint job compares it with this repo's at the pinned commit, so a change here ships with a copy into all six.
@@ -63,33 +65,33 @@ of reruns on 2026-11-10 the Gallery's Azure Front Door answered `The request is 
 downloads while runners in the same minute got through. Whether a retry outlasts such a block is not proven
 yet - the first retry line in a log will tell. The release job's "Get PowerShellGet" is a third alias: the
 publish step imports that PowerShellGet (2.2.5, the version PowerShell 7.6 bundles) by path, and "Load the
-pinned PowerShellGet" imports it once before anything is written, so a dispatch on `main` proves it;
-PackageManagement still comes from the image's PowerShell.
+pinned PowerShellGet" imports it once before anything is written; PackageManagement still comes from the image's PowerShell.
 
 **The ruleset "main" of this repo and of each script repo requires `ci / psanalyzer`, `ci / ascii`,
-`ci / pester (5.1)` and `ci / pester (runner)` from GitHub Actions before `main` moves, and the
-`pull_request` rule requires every change to land through a pull request.** A commit made on `main` itself
-is rejected, and so is any direct push, a local merge included: merge the pull request on GitHub
-(`gh pr merge`); the branch must be up to date with `main` (strict checks). A commit made on `main` locally
-goes to a branch first (`git push origin main:<branch>`), then through a pull request. A name is the
-caller's job `ci` plus a job here, the Pester one from its `name:` and the leg's `ps`. Renaming one of them
-makes every merge to `main` fail until the ruleset lists the new name: swap it in this repo's ruleset right
+`ci / pester (5.1)` and `ci / pester (runner)` from GitHub Actions, a pull request approved by the code owner with
+every conversation resolved, and a linear history.** Direct pushes to `main` are rejected, the maintainer's
+included. The maintainer cannot approve their own pull request, so the ruleset lets them bypass it in a pull
+request only: wait for `ci`, then `gh pr merge --squash --admin`. That bypass skips red checks too, so look at them
+first. The branch must be up to date with `main` (strict checks) and stays on GitHub after the merge. A commit made
+on `main` locally goes to a branch first (`git push origin main:<branch>`), then through a pull request. A check
+name is the caller's job `ci` plus a job here, the Pester one from its `name:` and the leg's `ps`. Renaming one of
+them blocks every merge to `main` until the ruleset lists the new name: swap it in this repo's ruleset right
 before the rename pull request merges, and in each script repo's right before its pin-bump pull request
-merges. A new blocking job or leg gates nothing until it is added to all seven
-rulesets. The preview leg stays out: it is red without blocking, and its name moves with its pin.
+merges. A new blocking job or leg gates nothing until it is added to all seven rulesets. The preview leg stays
+out: it is red without blocking, and its name moves with its pin.
 
-**Release a version here only after `ci` is green on that commit AND a script repo branch pinned to it has
-passed `ci` and a branch dispatch of its `release.yml` failed at the `release` environment ("is not allowed to
-deploy to release") with every gate job green.** Merge this repo's change pull request on GitHub with a
-merge commit (`gh pr merge --merge`), so the probed commit stays on `main`, then tag that commit:
-`gh release create vX.Y.Z --target <sha> --title vX.Y.Z --generate-notes`.
-After each pin bump a dispatch on `main` with an already-released version must stop at "Check the version is
-not released yet"; a dispatch with a new higher version is a real release.
+**Release a version here only after `ci` is green on the pull request AND a script repo pull request pinned to its
+head commit has passed `ci`.** Squash-merge this repo's pull request, wait for `ci` on `main`, then tag the merged
+commit: `gh release create vX.Y.Z --target <sha> --title vX.Y.Z --generate-notes`. The squash makes a new commit, so
+move the script repo's pin to the tagged SHA before that pull request merges. The release job itself runs only for
+a tag of a script repo: the tests here cover its version, tag and notes steps, and the first script release after a
+bump proves the rest.
 
 **Release notes are generated by GitHub from merged pull requests.** The release job calls the
-`generate-notes` API, with the previous version tag found via `git describe` matching `v[0-9]*` so
-`bench-data-*` tags are skipped, and the release fails when the generated body holds no `/pull/<n>` link.
-Changes therefore land through pull requests with user-facing English titles. Tags are immutable (tag ruleset plus immutable releases): a mistake is fixed by the next
+`generate-notes` API, from the highest released `vX.Y.Z`, so `bench-data-*` releases and tags
+whose release failed are skipped, and the release fails when the generated body holds no `/pull/<n>` link.
+Changes therefore land through pull requests with user-facing English titles, and the pull request's label picks
+the category in `.github/release.yml` (`enhancement`, `bug`, `documentation`, `dependencies`; none means Other). Tags are immutable (tag ruleset plus immutable releases): a mistake is fixed by the next
 version, never a retag.
 
 **Never rename or delete this repository.** GitHub does not redirect a renamed reusable workflow, so every
