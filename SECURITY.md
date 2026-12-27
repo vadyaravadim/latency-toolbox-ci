@@ -31,8 +31,8 @@ In scope:
 - A way to make a release tag, publish or attest a file that does not match the
   tagged source of the calling repository
 - A way to run the release job without its gates passing on the same commit
-- Exposing `NUGET_API_KEY` or a write token to a push or pull_request run, or the key to a release run from a
-  branch other than `main`
+- Exposing `NUGET_API_KEY` or a write token to a branch push or pull_request run, or the key to a
+  run that is not for a `v*` tag
 - Checksums, provenance or the PowerShell Gallery package not matching the tagged
   source
 

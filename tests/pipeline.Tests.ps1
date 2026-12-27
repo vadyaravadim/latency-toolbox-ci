@@ -1,29 +1,34 @@
 BeforeDiscovery {
     $script:versionCases = @(
-        @{ Case = 'is lower than the highest released version'; Tags = @('v1.0.0', 'v1.1.0'); Version = '1.0.1'; TagAtHead = $false; Released = $false; Highest = 'v1.1.0' }
-        @{ Case = 'is lower in numeric order (1.9.0 after 1.10.0)'; Tags = @('v1.10.0'); Version = '1.9.0'; TagAtHead = $false; Released = $false; Highest = 'v1.10.0' }
-        @{ Case = 'is already tagged at another commit'; Tags = @('v1.1.0'); Version = '1.1.0'; TagAtHead = $false; Released = $false; Highest = '' }
-        @{ Case = 'is higher than every released version'; Tags = @('v1.0.0', 'v1.1.0'); Version = '1.2.0'; TagAtHead = $false; Released = $true; Highest = '' }
-        @{ Case = 'is higher in numeric order (1.10.0 after 1.9.0)'; Tags = @('v1.9.0'); Version = '1.10.0'; TagAtHead = $false; Released = $true; Highest = '' }
-        @{ Case = 'is the first release'; Tags = @(); Version = '1.0.0'; TagAtHead = $false; Released = $true; Highest = '' }
-        @{ Case = 'follows a data release whose tag is not a version'; Tags = @('v1.0.0', 'bench-data-parking-retest'); Version = '1.0.1'; TagAtHead = $false; Released = $true; Highest = '' }
-        @{ Case = 'is re-run with its tag already on this commit'; Tags = @('v1.0.0'); Version = '1.1.0'; TagAtHead = $true; Released = $true; Highest = '' }
+        @{ Case = 'is lower than the highest released version'; Tags = @('v1.0.0', 'v1.1.0'); Version = '1.0.1'; Released = $false; Highest = 'v1.1.0' }
+        @{ Case = 'is lower in numeric order (1.9.0 after 1.10.0)'; Tags = @('v1.10.0'); Version = '1.9.0'; Released = $false; Highest = 'v1.10.0' }
+        @{ Case = 'is higher than every released version'; Tags = @('v1.0.0', 'v1.1.0'); Version = '1.2.0'; Released = $true; Highest = '' }
+        @{ Case = 'is higher in numeric order (1.10.0 after 1.9.0)'; Tags = @('v1.9.0'); Version = '1.10.0'; Released = $true; Highest = '' }
+        @{ Case = 'follows a rejected tag with a suffix'; Tags = @('v1.0.0', 'v1.3.0-rc.1'); Version = '1.3.0'; Released = $true; Highest = '' }
+        @{ Case = 'is the first release'; Tags = @(); Version = '1.0.0'; Released = $true; Highest = '' }
+        @{ Case = 'follows a data release whose tag is not a version'; Tags = @('v1.0.0', 'bench-data-parking-retest'); Version = '1.0.1'; Released = $true; Highest = '' }
     )
-    $script:inputVersionCases = @(
-        @{ InputVersion = '1.2.0'; Valid = $true }
-        @{ InputVersion = ''; Valid = $false }
-        @{ InputVersion = '1.2'; Valid = $false }
-        @{ InputVersion = 'v1.2.0'; Valid = $false }
-        @{ InputVersion = '1.2.0-beta.1'; Valid = $false }
-        @{ InputVersion = '1.2.0.4'; Valid = $false }
-        @{ InputVersion = 'abc'; Valid = $false }
+    $script:tagCases = @(
+        @{ TagName = 'v1.2.0'; Valid = $true }
+        @{ TagName = '1.2.0'; Valid = $false }
+        @{ TagName = 'v1.2'; Valid = $false }
+        @{ TagName = 'v1.2.0-beta.1'; Valid = $false }
+        @{ TagName = 'v1.2.0.4'; Valid = $false }
+        @{ TagName = 'vabc'; Valid = $false }
+    )
+    $script:mainCases = @(
+        @{ Case = 'the tip of main'; Commit = 'main'; Valid = $true }
+        @{ Case = 'an older commit of main'; Commit = 'main~1'; Valid = $true }
+        @{ Case = 'a commit that is not on main'; Commit = 'side'; Valid = $false }
     )
     $script:notesCases = @(
-        @{ Case = 'writes the generated body when it holds a merged pull request'; Tags = @('v1.0.0'); Body = 'Merged pull request https://github.com/o/r/pull/7'; GhExit = 0; Valid = $true; CheckPrev = $true }
-        @{ Case = 'blocks when the body holds no merged pull request'; Tags = @('v1.0.0'); Body = '**Full Changelog**: https://github.com/o/r/compare/v1.0.0...v1.1.0'; GhExit = 0; Valid = $false; CheckPrev = $false; ErrorMatch = 'The generated notes hold no merged pull request' }
-        @{ Case = 'generates without a previous tag when none exists'; Tags = @(); Body = 'First release https://github.com/o/r/pull/7'; GhExit = 0; Valid = $true; CheckPrev = $false; SingleCommit = $false }
-        @{ Case = 'generates from the root commit when the tag sits on the only commit'; Tags = @('v1.0.0'); Body = 'Root release https://github.com/o/r/pull/7'; GhExit = 0; Valid = $true; CheckPrev = $false; SingleCommit = $true }
-        @{ Case = 'fails when the generate-notes call fails, even with a pull link in the body'; Tags = @('v1.0.0'); Body = 'Merged pull request https://github.com/o/r/pull/7'; GhExit = 1; Valid = $false; CheckPrev = $false; SingleCommit = $false }
+        @{ Case = 'writes the generated body when it holds a merged pull request'; Releases = @('v1.0.0'); Body = 'Merged pull request https://github.com/o/r/pull/7'; GhExit = 0; Valid = $true; Prev = 'v1.0.0' }
+        @{ Case = 'starts from the highest released version, not from a data release'; Releases = @('bench-data-x', 'v1.9.0', 'v1.10.0'); Body = 'Merged pull request https://github.com/o/r/pull/7'; GhExit = 0; Valid = $true; Prev = 'v1.10.0' }
+        @{ Case = 'starts from the last release when a later tag was never released'; Releases = @('v1.0.0'); UnreleasedTag = 'v1.0.1'; Body = 'Merged pull request https://github.com/o/r/pull/7'; GhExit = 0; Valid = $true; Prev = 'v1.0.0' }
+        @{ Case = 'generates without a previous tag when nothing is released'; Releases = @(); Body = 'First release https://github.com/o/r/pull/7'; GhExit = 0; Valid = $true; Prev = '' }
+        @{ Case = 'blocks when the body holds no merged pull request'; Releases = @('v1.0.0'); Body = '**Full Changelog**: https://github.com/o/r/compare/v1.0.0...v1.1.0'; GhExit = 0; Valid = $false; ErrorMatch = 'The generated notes hold no merged pull request' }
+        @{ Case = 'fails when the generate-notes call fails, even with a pull link in the body'; Releases = @('v1.0.0'); Body = 'Merged pull request https://github.com/o/r/pull/7'; GhExit = 1; Valid = $false }
+        @{ Case = 'fails when the releases cannot be read'; Releases = @(); ListExit = 1; Body = 'Merged pull request https://github.com/o/r/pull/7'; GhExit = 0; Valid = $false }
     )
 }
 
@@ -58,7 +63,7 @@ BeforeAll {
     }
 
     function Invoke-VersionCheck {
-        param([string[]]$Tags, [string]$Version, [bool]$TagAtHead)
+        param([string[]]$Tags, [string]$Version)
         $repo = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $repo | Out-Null
         $saved = @{ VERSION = $env:VERSION; TAG = $env:TAG; GITHUB_SHA = $env:GITHUB_SHA; TAG_PREFIX = $env:TAG_PREFIX; GIT_CONFIG_GLOBAL = $env:GIT_CONFIG_GLOBAL }
@@ -72,7 +77,7 @@ BeforeAll {
             git -c user.name=test -c user.email=test@example.com commit -q --allow-empty -m first
             foreach ($tag in $Tags) { git tag $tag }
             git -c user.name=test -c user.email=test@example.com commit -q --allow-empty -m second
-            if ($TagAtHead) { git tag "v$Version" }
+            git tag "v$Version"
             $env:VERSION = $Version
             $env:TAG = "v$Version"
             $env:TAG_PREFIX = 'v'
@@ -92,14 +97,15 @@ BeforeAll {
             }
         }
     }
-    function Invoke-VersionInput {
-        param([string]$InputVersion)
+
+    function Invoke-VersionTag {
+        param([string]$TagName)
         $envFile = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
         New-Item -ItemType File -Path $envFile -Force | Out-Null
-        $saved = @{ INPUT_VERSION = $env:INPUT_VERSION; TAG_PREFIX = $env:TAG_PREFIX; GITHUB_ENV = $env:GITHUB_ENV }
+        $saved = @{ GITHUB_REF_NAME = $env:GITHUB_REF_NAME; TAG_PREFIX = $env:TAG_PREFIX; GITHUB_ENV = $env:GITHUB_ENV }
         Push-Location $TestDrive
         try {
-            $env:INPUT_VERSION = $InputVersion
+            $env:GITHUB_REF_NAME = $TagName
             $env:TAG_PREFIX = 'v'
             $env:GITHUB_ENV = $envFile
             $scriptFile = Join-Path $TestDrive 'validate.sh'
@@ -117,21 +123,57 @@ BeforeAll {
         }
     }
 
-    function Invoke-NotesGate {
-        param([string[]]$Tags, [string]$Body, [int]$GhExit, [switch]$SingleCommit)
+    function Invoke-MainCheck {
+        param([string]$Commit)
         $repo = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $repo | Out-Null
-        $notesFile = (Join-Path $repo 'notes.md') -replace '\\', '/'
-        $argsFile = (Join-Path $repo 'gh-args.txt') -replace '\\', '/'
-        $saved = @{ VERSION = $env:VERSION; TAG = $env:TAG; TAG_PREFIX = $env:TAG_PREFIX; GITHUB_SHA = $env:GITHUB_SHA; GITHUB_REPOSITORY = $env:GITHUB_REPOSITORY; NOTES = $env:NOTES; BODY_TEXT = $env:BODY_TEXT; GH_ARGS_FILE = $env:GH_ARGS_FILE; GH_EXIT = $env:GH_EXIT; GIT_CONFIG_GLOBAL = $env:GIT_CONFIG_GLOBAL }
+        $saved = @{ GITHUB_SHA = $env:GITHUB_SHA; GITHUB_REF_NAME = $env:GITHUB_REF_NAME; GIT_CONFIG_GLOBAL = $env:GIT_CONFIG_GLOBAL }
         Push-Location $repo
         try {
             $env:GIT_CONFIG_GLOBAL = Join-Path $TestDrive 'empty.gitconfig'
             New-Item -ItemType File -Path $env:GIT_CONFIG_GLOBAL -Force | Out-Null
             git -c init.defaultBranch=main init -q
             git -c user.name=test -c user.email=test@example.com commit -q --allow-empty -m first
-            foreach ($tag in $Tags) { git tag $tag }
-            if (-not $SingleCommit) { git -c user.name=test -c user.email=test@example.com commit -q --allow-empty -m second }
+            git branch side
+            git -c user.name=test -c user.email=test@example.com commit -q --allow-empty -m second
+            git update-ref refs/remotes/origin/main main
+            git symbolic-ref HEAD refs/heads/side
+            git -c user.name=test -c user.email=test@example.com commit -q --allow-empty -m unmerged
+            $env:GITHUB_SHA = (git rev-parse $Commit)
+            $env:GITHUB_REF_NAME = 'v1.2.0'
+            $scriptFile = Join-Path $repo 'main.sh'
+            [System.IO.File]::WriteAllText($scriptFile, (Get-StepRunScript 'Require a commit from main') + "`n")
+            $ErrorActionPreference = 'Continue'
+            $output = & $bash -e ($scriptFile -replace '\\', '/') 2>&1 | Out-String
+            [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output }
+        } finally {
+            Pop-Location
+            foreach ($name in $saved.Keys) {
+                if ($null -eq $saved[$name]) { Remove-Item -Path "env:$name" -ErrorAction SilentlyContinue }
+                else { Set-Item -Path "env:$name" -Value $saved[$name] }
+            }
+        }
+    }
+
+    function Invoke-NotesGate {
+        param([string[]]$Releases, [string]$UnreleasedTag, [string]$Body, [int]$GhExit, [int]$ListExit)
+        $repo = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $repo | Out-Null
+        $notesFile = (Join-Path $repo 'notes.md') -replace '\\', '/'
+        $argsFile = (Join-Path $repo 'gh-args.txt') -replace '\\', '/'
+        $saved = @{ VERSION = $env:VERSION; TAG = $env:TAG; TAG_PREFIX = $env:TAG_PREFIX; GITHUB_SHA = $env:GITHUB_SHA; GITHUB_REPOSITORY = $env:GITHUB_REPOSITORY; NOTES = $env:NOTES; BODY_TEXT = $env:BODY_TEXT; GH_ARGS_FILE = $env:GH_ARGS_FILE; GH_EXIT = $env:GH_EXIT; RELEASES = $env:RELEASES; LIST_EXIT = $env:LIST_EXIT; GIT_CONFIG_GLOBAL = $env:GIT_CONFIG_GLOBAL }
+        Push-Location $repo
+        try {
+            $env:GIT_CONFIG_GLOBAL = Join-Path $TestDrive 'empty.gitconfig'
+            New-Item -ItemType File -Path $env:GIT_CONFIG_GLOBAL -Force | Out-Null
+            git -c init.defaultBranch=main init -q
+            git -c user.name=test -c user.email=test@example.com commit -q --allow-empty -m first
+            foreach ($tag in $Releases) { git tag $tag }
+            if ($UnreleasedTag) {
+                git -c user.name=test -c user.email=test@example.com commit -q --allow-empty -m unreleased
+                git tag $UnreleasedTag
+            }
+            git -c user.name=test -c user.email=test@example.com commit -q --allow-empty -m second
             $head = (git rev-parse HEAD)
             $env:VERSION = '1.1.0'
             $env:TAG = 'v1.1.0'
@@ -142,8 +184,10 @@ BeforeAll {
             $env:BODY_TEXT = $Body
             $env:GH_ARGS_FILE = $argsFile
             $env:GH_EXIT = "$GhExit"
+            $env:RELEASES = $Releases -join "`n"
+            $env:LIST_EXIT = "$ListExit"
             $scriptFile = Join-Path $repo 'notes.sh'
-            $text = 'gh() { printf ''%s\n'' "$@" >> "$GH_ARGS_FILE"; printf ''%s'' "$BODY_TEXT"; return $GH_EXIT; }' + "`n" + (Get-StepRunScript 'Generate release notes from merged pull requests') + "`n"
+            $text = 'gh() { if [ "$1 $2" = "release list" ]; then printf ''%s\n'' "$RELEASES"; return $LIST_EXIT; fi; printf ''%s\n'' "$@" >> "$GH_ARGS_FILE"; printf ''%s'' "$BODY_TEXT"; return $GH_EXIT; }' + "`n" + (Get-StepRunScript 'Generate release notes from merged pull requests') + "`n"
             [System.IO.File]::WriteAllText($scriptFile, $text)
             $ErrorActionPreference = 'Continue'
             $output = & $bash -e ($scriptFile -replace '\\', '/') 2>&1 | Out-String
@@ -162,7 +206,7 @@ BeforeAll {
 
 Describe 'release job: the version check' {
     It 'lets the release through only when the version <Case>' -ForEach $versionCases {
-        $result = Invoke-VersionCheck -Tags $Tags -Version $Version -TagAtHead $TagAtHead
+        $result = Invoke-VersionCheck -Tags $Tags -Version $Version
         if ($Released) {
             $result.ExitCode | Should -Be 0 -Because $result.Output
         } else {
@@ -211,9 +255,21 @@ Describe 'release job: GH_TOKEN' {
     }
 }
 
-Describe 'release job: the version input' {
-    It 'accepts only a plain X.Y.Z version, got <InputVersion>' -ForEach $inputVersionCases {
-        $result = Invoke-VersionInput -InputVersion $InputVersion
+Describe 'release job: the main check' {
+    It 'handles a tag on <Case>' -ForEach $mainCases {
+        $result = Invoke-MainCheck -Commit $Commit
+        if ($Valid) {
+            $result.ExitCode | Should -Be 0 -Because $result.Output
+        } else {
+            $result.ExitCode | Should -Not -Be 0 -Because $result.Output
+            $result.Output | Should -Match 'is not on main'
+        }
+    }
+}
+
+Describe 'release job: the version tag' {
+    It 'accepts only a plain vX.Y.Z tag, got <TagName>' -ForEach $tagCases {
+        $result = Invoke-VersionTag -TagName $TagName
         if ($Valid) {
             $result.ExitCode | Should -Be 0 -Because $result.Output
             $result.EnvFile | Should -Match 'VERSION=1\.2\.0'
@@ -226,15 +282,15 @@ Describe 'release job: the version input' {
 
 Describe 'release job: the notes gate' {
     It '<Case>' -ForEach $notesCases {
-        $result = Invoke-NotesGate -Tags $Tags -Body $Body -GhExit $GhExit -SingleCommit:$SingleCommit
+        $result = Invoke-NotesGate -Releases $Releases -UnreleasedTag $UnreleasedTag -Body $Body -GhExit $GhExit -ListExit $ListExit
         if ($Valid) {
             $result.ExitCode | Should -Be 0 -Because $result.Output
             $result.Notes | Should -Be $Body
             $result.Recorded | Should -Contain 'repos/o/r/releases/generate-notes'
             $result.Recorded | Should -Contain 'tag_name=v1.1.0'
             $result.Recorded | Should -Contain "target_commitish=$($result.Head)"
-            if ($CheckPrev) { $result.Recorded | Should -Contain 'previous_tag_name=v1.0.0' }
-            else { $result.Recorded | Should -Not -Contain 'previous_tag_name=v1.0.0' }
+            $prevArgs = @($result.Recorded | Where-Object { $_ -like 'previous_tag_name=*' }) -join ','
+            $prevArgs | Should -Be $(if ($Prev) { "previous_tag_name=$Prev" } else { '' })
         } else {
             $result.ExitCode | Should -Not -Be 0 -Because $result.Output
             if ($ErrorMatch) { $result.Output | Should -Match ([regex]::Escape($ErrorMatch)) }

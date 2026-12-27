@@ -1,10 +1,6 @@
 name: pipeline
 on:
   workflow_call:
-    inputs:
-      version:
-        required: false
-        type: string
     secrets:
       NUGET_API_KEY:
         required: false
@@ -156,7 +152,7 @@ jobs:
           exit $LASTEXITCODE
   release:
     needs: [psanalyzer, ascii, pester]
-    if: github.event_name == 'workflow_dispatch'
+    if: github.ref_type == 'tag'
     environment: release
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -177,7 +173,7 @@ jobs:
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0   # the previous tag, for the compare link in the notes
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -185,11 +181,12 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: ${{ env.CENTRAL_DIR }}
           persist-credentials: false
-      - name: Release only from main
-        if: github.ref != 'refs/heads/main'
+      - name: Require a commit from main
         run: |
-          echo "::error::Run the release from main, not $GITHUB_REF_NAME."
-          exit 1
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_REF_NAME is not on main."
+            exit 1
+          fi
       - name: Get PowerShellGet
         shell: pwsh
         env:
@@ -201,31 +198,25 @@ jobs:
         shell: pwsh
         run: (Import-Module $env:MODULE_PSD1 -PassThru).Version.ToString()
       - name: Validate the release version
-        env:
-          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          if [[ ! "$INPUT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::The release needs a version input like 1.2.0, got '$INPUT_VERSION'. Run release.yml with the version input."
+          VERSION="${GITHUB_REF_NAME#"$TAG_PREFIX"}"
+          if [[ "$GITHUB_REF_NAME" != "$TAG_PREFIX$VERSION" || ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The release needs a tag like ${TAG_PREFIX}1.2.0, got '$GITHUB_REF_NAME'."
             exit 1
           fi
-          echo "VERSION=$INPUT_VERSION" >> "$GITHUB_ENV"
-          echo "TAG=$TAG_PREFIX$INPUT_VERSION" >> "$GITHUB_ENV"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "TAG=$GITHUB_REF_NAME" >> "$GITHUB_ENV"
       - name: Check the version is not released yet
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAGGED=$(git rev-parse -q --verify "refs/tags/$TAG^{commit}" || true)
-          if [ -n "$TAGGED" ] && [ "$TAGGED" != "$GITHUB_SHA" ]; then
-            echo "::error::$TAG already points at $TAGGED, not at $GITHUB_SHA. If $VERSION is released, run the release with a higher version; a hand-pushed tag burns the version - release the next one."
-            exit 1
-          fi
-          HIGHEST=$(git tag --list "${TAG_PREFIX}[0-9]*" | sort -V | tail -n 1)
+          HIGHEST=$(git tag --list | { grep -xE "$TAG_PREFIX[0-9]+\.[0-9]+\.[0-9]+" || true; } | sort -V | tail -n 1)
           if [ -n "$HIGHEST" ] && [ "$(printf '%s\n' "$HIGHEST" "$TAG" | sort -V | tail -n 1)" != "$TAG" ]; then
-            echo "::error::$TAG is lower than $HIGHEST, the highest released version: run the release with a higher version."
+            echo "::error::$TAG is lower than $HIGHEST, the highest version tag: release a higher version."
             exit 1
           fi
           if VIEW=$(gh release view "$TAG" 2>&1); then
-            echo "::error::$TAG already has a GitHub release. If it is a draft left by a cancelled run, delete it and re-run; otherwise run the release with a higher version."
+            echo "::error::$TAG already has a GitHub release. If it is a draft left by a cancelled run, delete it and re-run; otherwise release a higher version."
             exit 1
           elif [ "$VIEW" != "release not found" ]; then
             echo "::error::Could not check whether $TAG has a GitHub release: $VIEW"
@@ -235,7 +226,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          PREV=$(git describe --tags --abbrev=0 --match "${TAG_PREFIX}[0-9]*" "$GITHUB_SHA^" || true)
+          RELEASES=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --limit 1000 --json tagName --jq '.[].tagName')
+          PREV=$({ grep -xE "$TAG_PREFIX[0-9]+\.[0-9]+\.[0-9]+" || true; } <<< "$RELEASES" | sort -V | tail -n 1)
           if [ -n "$PREV" ]; then
             gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$TAG" -f target_commitish="$GITHUB_SHA" -f previous_tag_name="$PREV" --jq .body > "$NOTES"
           else
@@ -281,4 +273,4 @@ jobs:
         # tagged commit's subject next to the tag instead.
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes-file "$NOTES" "$SCRIPT" "$SUMS" "$PROVENANCE"
+        run: gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$NOTES" "$SCRIPT" "$SUMS" "$PROVENANCE"
