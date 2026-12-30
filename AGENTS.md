@@ -52,6 +52,16 @@ pin - move it by hand, with its `sha256` (the zip's digest on its release page):
 it ships, and once `windows-latest` itself ships that version, on to the next preview, or drop the leg if
 there is none.
 
+**The `live` job runs the script with `-Status` on the real system of three hosted images (`windows-2022`, `windows-2025`,
+`windows-11-arm`), under Windows PowerShell 5.1 as `Run.bat` does, and only warns: it is `continue-on-error`, outside the
+`release` job's `needs:` and in no ruleset.** Every script of the family takes `-Status`, which changes nothing and needs no
+elevation, so the job takes the name from `github.event.repository.name` and needs no input. It fails on a non-zero exit code or an
+`ERROR:` line in the output. It skips at step level when the repository holds no `<repo name>.ps1`, as this one does. A probe on
+2026-12-30 (msi-mode-utility, branch `probe/live-status`) found 1, 3 and 2 PCI devices with an `Interrupt Management` key on the
+three images, all already in MSI mode: the run proves the scan and the table against the real `Get-PnpDevice`,
+`Win32_PNPAllocatedResource` and registry, and never a line-IRQ row, the storage prompt, a registry write or the undo file. To make
+it blocking, drop `continue-on-error`, add `live` to the `release` job's `needs:` and list its check names in the seven rulesets.
+
 **PSScriptAnalyzer and Pester come from their PowerShell Gallery packages, checked against a pinned SHA512
 and imported by path - never `Install-Module`.** One script does it: the `run:` of "Get PSScriptAnalyzer" is
 the YAML anchor `get_gallery_module` and "Get Pester" is its alias, so the anchored step must stay above the

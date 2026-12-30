@@ -304,3 +304,100 @@ Describe 'pipeline: no CHANGELOG reference' {
         $raw | Should -Not -Match 'CHANGELOG'
     }
 }
+
+Describe 'live job: the script lookup' {
+    BeforeAll {
+        function Invoke-ScriptLookup([bool]$WithScript) {
+            $dir = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $dir | Out-Null
+            if ($WithScript) { New-Item -ItemType File -Path (Join-Path $dir 'stub.ps1') | Out-Null }
+            $envFile = Join-Path $dir 'env'
+            $step = Join-Path $dir 'lookup.ps1'
+            [System.IO.File]::WriteAllText($step, ((Get-StepRunScript 'Find the script') + "`n"))
+            $saved = @{ SCRIPT = $env:SCRIPT; GITHUB_OUTPUT = $env:GITHUB_OUTPUT }
+            $env:SCRIPT = 'stub.ps1'
+            $env:GITHUB_OUTPUT = $envFile
+            Push-Location $dir
+            try {
+                $ErrorActionPreference = 'Continue'
+                $output = & pwsh.exe -NoProfile -File $step 2>&1 | Out-String
+                $recorded = if (Test-Path -LiteralPath $envFile) { [System.IO.File]::ReadAllText($envFile).Trim() } else { '' }
+                [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output; Recorded = $recorded }
+            } finally {
+                Pop-Location
+                foreach ($name in $saved.Keys) {
+                    if ($null -eq $saved[$name]) { Remove-Item -Path "env:$name" -ErrorAction SilentlyContinue }
+                    else { Set-Item -Path "env:$name" -Value $saved[$name] }
+                }
+            }
+        }
+    }
+
+    It 'runs the live step only for a repository that holds the script' -ForEach @(
+        @{ Case = 'with the script'; WithScript = $true; Present = $true }
+        @{ Case = 'without the script'; WithScript = $false; Present = $false }
+    ) {
+        $result = Invoke-ScriptLookup -WithScript $WithScript
+        $result.ExitCode | Should -Be 0 -Because $result.Output
+        $result.Recorded | Should -Be $(if ($Present) { 'present=1' } else { '' })
+    }
+}
+
+Describe 'live job: the -Status run' {
+    BeforeAll {
+        function Invoke-LiveStep([int]$ScriptExit, [string[]]$Lines, [string[]]$ErrorLines = @()) {
+            $dir = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $dir | Out-Null
+            $body = @('param([switch]$Status)') + $Lines + $ErrorLines + @('"Status=$Status"', "exit $ScriptExit")
+            [System.IO.File]::WriteAllText((Join-Path $dir 'stub.ps1'), (($body -join "`r`n") + "`r`n"))
+            $step = Join-Path $dir 'live-step.ps1'
+            $text = "`$ErrorActionPreference = 'Stop'`n" + (Get-StepRunScript 'Run the script with -Status on the real system') + "`n"
+            [System.IO.File]::WriteAllText($step, $text)
+            $saved = @{ SCRIPT = $env:SCRIPT }
+            $env:SCRIPT = 'stub.ps1'
+            Push-Location $dir
+            try {
+                $ErrorActionPreference = 'Continue'
+                $output = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $step 2>&1 | Out-String
+                [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output }
+            } finally {
+                Pop-Location
+                foreach ($name in $saved.Keys) {
+                    if ($null -eq $saved[$name]) { Remove-Item -Path "env:$name" -ErrorAction SilentlyContinue }
+                    else { Set-Item -Path "env:$name" -Value $saved[$name] }
+                }
+            }
+        }
+    }
+
+    It 'passes the output and exit code of <Case> through to the job' -ForEach @(
+        @{ Case = 'a run that ends well'; ScriptExit = 0; Lines = @('Name   MSI     Mode', 'Fake NIC   Default   Line IRQ 5'); Valid = $true }
+        @{ Case = 'a run that writes to stderr and ends well'; ScriptExit = 0; Lines = @('Name   MSI     Mode'); ErrorLines = @("Write-Error 'soft problem'", "[Console]::Error.WriteLine('note')"); Valid = $true }
+        @{ Case = 'a run that fails'; ScriptExit = 1; Lines = @('ERROR: boom'); Valid = $false }
+        @{ Case = 'a run that prints ERROR: and still exits 0'; ScriptExit = 0; Lines = @('ERROR: boom'); Valid = $false }
+    ) {
+        $result = Invoke-LiveStep -ScriptExit $ScriptExit -Lines $Lines -ErrorLines $ErrorLines
+        $result.Output | Should -Match 'Status=True' -Because 'the step has to pass -Status'
+        $result.Output | Should -Match "exit code: $ScriptExit"
+        if ($Valid) {
+            $result.ExitCode | Should -Be 0 -Because $result.Output
+        } else {
+            $result.ExitCode | Should -Not -Be 0 -Because $result.Output
+        }
+    }
+}
+
+Describe 'live job: advisory only' {
+    It 'warns without blocking the release or a merge' {
+        $lines = @(Get-Content -LiteralPath $pipelinePath)
+        $jobAt = [array]::IndexOf($lines, '  live:')
+        $jobAt | Should -BeGreaterThan -1
+        $jobEnd = $lines.Count
+        for ($i = $jobAt + 1; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match '^  \S') { $jobEnd = $i; break }
+        }
+        $job = $lines[$jobAt..($jobEnd - 1)] -join "`n"
+        $job | Should -Match '(?m)^    continue-on-error: true\s*$'
+        $lines | Where-Object { $_ -match '^    needs:' } | ForEach-Object { $_ | Should -Not -Match '\blive\b' }
+    }
+}
