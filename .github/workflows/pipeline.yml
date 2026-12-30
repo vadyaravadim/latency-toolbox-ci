@@ -151,7 +151,7 @@ jobs:
           & $env:PS_EXE -NoProfile -ExecutionPolicy Bypass -Command '$PSVersionTable.PSVersion.ToString(); "Pester " + (Import-Module $env:MODULE_PSD1 -PassThru).Version; Invoke-Pester -Path . -CI'
           exit $LASTEXITCODE
   live:
-    name: live (${{ matrix.os }})
+    name: live (${{ matrix.os }}, ${{ matrix.ps }})
     permissions:
       contents: read
     continue-on-error: true
@@ -159,29 +159,46 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-2022, windows-2025, windows-11-arm]
+        ps: ['5.1', '7']
+        include:
+          - ps: '5.1'
+            exe: powershell.exe
+          - ps: '7'
+            exe: pwsh.exe
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
       SCRIPT: ${{ github.event.repository.name }}.ps1
+      LIVE: .github/live.ps1
+      PS_EXE: ${{ matrix.exe }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Find the script
-        id: script
+      - name: Find the live check
+        id: live
         shell: pwsh
         run: |
-          if (Test-Path -LiteralPath ".\$env:SCRIPT") {
-            "present=1" >> $env:GITHUB_OUTPUT
+          if (Test-Path -LiteralPath $env:LIVE) {
+            "mode=live" >> $env:GITHUB_OUTPUT
+          } elseif (Test-Path -LiteralPath ".\$env:SCRIPT") {
+            "mode=status" >> $env:GITHUB_OUTPUT
           } else {
-            "::notice::No $env:SCRIPT in this repository, so the live run does not run."
+            "::notice::Neither $env:LIVE nor $env:SCRIPT is in this repository, so the live run does not run."
           }
+      - name: Run the live check of the repository
+        if: steps.live.outputs.mode == 'live'
+        shell: pwsh
+        run: |
+          $exe = (Get-Command $env:PS_EXE).Source
+          & $exe -NoProfile -ExecutionPolicy Bypass -File $env:LIVE -Script ".\$env:SCRIPT" -Root $env:RUNNER_TEMP -Ps $exe
+          exit $LASTEXITCODE
       - name: Run the script with -Status on the real system
-        if: steps.script.outputs.present == '1'
-        shell: powershell
+        if: steps.live.outputs.mode == 'status'
+        shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
-          $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\$env:SCRIPT" -Status 2>&1 | ForEach-Object { "$_" }
+          $out = & $env:PS_EXE -NoProfile -ExecutionPolicy Bypass -File ".\$env:SCRIPT" -Status 2>&1 | ForEach-Object { "$_" }
           $code = $LASTEXITCODE
           $out
           "exit code: $code"

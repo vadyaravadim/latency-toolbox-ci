@@ -52,17 +52,20 @@ pin - move it by hand, with its `sha256` (the zip's digest on its release page):
 it ships, and once `windows-latest` itself ships that version, on to the next preview, or drop the leg if
 there is none.
 
-**The `live` job runs the script with `-Status` on the real system of three hosted images (`windows-2022`, `windows-2025`,
-`windows-11-arm`), under Windows PowerShell 5.1 as `Run.bat` does, and only warns: it is `continue-on-error`, outside the
-`release` job's `needs:` and in no ruleset.** Every script of the family takes `-Status`, which changes nothing, so the job takes the name
-from `github.event.repository.name` and needs no input. Five of them skip the elevation check for `-Status`;
-`timer-resolution-utility` checks it first, so its `-Status` asks for UAC on a machine that is not elevated - the hosted
-runner is elevated, so the job never sees that prompt. It fails on a non-zero exit code or an
-`ERROR:` line in the output. It skips at step level when the repository holds no `<repo name>.ps1`, as this one does. A probe on
-2026-12-30 (msi-mode-utility, branch `probe/live-status`) found 1, 3 and 2 PCI devices with an `Interrupt Management` key on the
-three images, all already in MSI mode: the run proves the scan and the table against the real `Get-PnpDevice`,
-`Win32_PNPAllocatedResource` and registry, and never a line-IRQ row, the storage prompt, a registry write or the undo file. To make
-it blocking, drop `continue-on-error`, add `live` to the `release` job's `needs:` and list its check names in the seven rulesets.
+**The `live` job checks one script on the real system of three hosted images (`windows-2022`, `windows-2025`, `windows-11-arm`), under
+Windows PowerShell 5.1 and the runner's `pwsh`, and only warns: it is `continue-on-error`, outside the `release` job's `needs:` and in
+no ruleset.** It takes the script name from `github.event.repository.name` and has no input. A repository that tracks `.github/live.ps1`
+gets that file run on every image under both PowerShell versions: the job passes it `-Script .\<repo name>.ps1`, `-Root
+`$env:RUNNER_TEMP` and `-Ps`, the path of the `powershell.exe` or `pwsh.exe` that runs it; the file runs the script with that same
+PowerShell and exits 0 when everything it checked holds, anything else when not. A repository without the file gets the script run
+with `-Status` instead, which fails the job on a non-zero exit code or an `ERROR:` line; five scripts skip the elevation check for
+`-Status`, `timer-resolution-utility` checks it first, so its `-Status` asks for UAC on a machine that is not elevated - the hosted
+runner is elevated, so the job never sees that prompt. When a repository has neither file, both run steps skip, as in this repository. What a hosted
+image offers is not fixed: on 2026-12-30 `msi-mode-utility.ps1 -Status` listed the Mellanox network adapter of `windows-2022` and
+`windows-2025` in one run (run `52779313917`) and found no matching device in another (`52786997492`), so a check may not
+require a device to be there. The file is a tracked `.ps1`, so the ASCII and lint gates cover it, and the Pester gate does not run
+it: it needs the real system. To make the job blocking, drop `continue-on-error`, add `live` to the `release` job's `needs:` and
+list its check names in the seven rulesets.
 
 **PSScriptAnalyzer and Pester come from their PowerShell Gallery packages, checked against a pinned SHA512
 and imported by path - never `Install-Module`.** One script does it: the `run:` of "Get PSScriptAnalyzer" is

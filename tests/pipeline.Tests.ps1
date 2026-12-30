@@ -305,16 +305,18 @@ Describe 'pipeline: no CHANGELOG reference' {
     }
 }
 
-Describe 'live job: the script lookup' {
+Describe 'live job: the lookup' {
     BeforeAll {
-        function Invoke-ScriptLookup([bool]$WithScript) {
+        function Invoke-Lookup([bool]$WithLive, [bool]$WithScript) {
             $dir = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
-            New-Item -ItemType Directory -Path $dir | Out-Null
+            New-Item -ItemType Directory -Path (Join-Path $dir '.github') -Force | Out-Null
+            if ($WithLive) { New-Item -ItemType File -Path (Join-Path $dir '.github\live.ps1') | Out-Null }
             if ($WithScript) { New-Item -ItemType File -Path (Join-Path $dir 'stub.ps1') | Out-Null }
             $envFile = Join-Path $dir 'env'
             $step = Join-Path $dir 'lookup.ps1'
-            [System.IO.File]::WriteAllText($step, ((Get-StepRunScript 'Find the script') + "`n"))
-            $saved = @{ SCRIPT = $env:SCRIPT; GITHUB_OUTPUT = $env:GITHUB_OUTPUT }
+            [System.IO.File]::WriteAllText($step, ((Get-StepRunScript 'Find the live check') + "`n"))
+            $saved = @{ LIVE = $env:LIVE; SCRIPT = $env:SCRIPT; GITHUB_OUTPUT = $env:GITHUB_OUTPUT }
+            $env:LIVE = '.github/live.ps1'
             $env:SCRIPT = 'stub.ps1'
             $env:GITHUB_OUTPUT = $envFile
             Push-Location $dir
@@ -333,13 +335,66 @@ Describe 'live job: the script lookup' {
         }
     }
 
-    It 'runs the live step only for a repository that holds the script' -ForEach @(
-        @{ Case = 'with the script'; WithScript = $true; Present = $true }
-        @{ Case = 'without the script'; WithScript = $false; Present = $false }
+    It 'runs <Mode> for <Case>' -ForEach @(
+        @{ Case = 'a repository that tracks a live check beside the script'; WithLive = $true; WithScript = $true; Mode = 'live' }
+        @{ Case = 'a repository that tracks only the script'; WithLive = $false; WithScript = $true; Mode = 'status' }
+        @{ Case = 'a repository that tracks neither'; WithLive = $false; WithScript = $false; Mode = '' }
     ) {
-        $result = Invoke-ScriptLookup -WithScript $WithScript
+        $result = Invoke-Lookup -WithLive $WithLive -WithScript $WithScript
         $result.ExitCode | Should -Be 0 -Because $result.Output
-        $result.Recorded | Should -Be $(if ($Present) { 'present=1' } else { '' })
+        $result.Recorded | Should -Be $(if ($Mode) { "mode=$Mode" } else { '' })
+    }
+}
+Describe 'live job: the live check of the repository' {
+    BeforeAll {
+        $script:hostExe = (Get-Process -Id $PID).Path
+        function Invoke-LiveCheck([int]$CheckExit) {
+            $dir = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path (Join-Path $dir '.github') -Force | Out-Null
+            $root = Join-Path $dir 'temp'
+            New-Item -ItemType Directory -Path $root | Out-Null
+            $stub = @(
+                'param($Script, $Root, $Ps)'
+                '"Script=$Script"'
+                '"Root=$Root"'
+                '"Ps=$Ps"'
+                '"Version=$($PSVersionTable.PSVersion)"'
+                "exit $CheckExit"
+            )
+            [System.IO.File]::WriteAllText((Join-Path $dir '.github\live.ps1'), (($stub -join "`r`n") + "`r`n"))
+            $step = Join-Path $dir 'live-step.ps1'
+            $text = "`$ErrorActionPreference = 'Stop'`n" + (Get-StepRunScript 'Run the live check of the repository') + "`n"
+            [System.IO.File]::WriteAllText($step, $text)
+            $saved = @{ LIVE = $env:LIVE; SCRIPT = $env:SCRIPT; PS_EXE = $env:PS_EXE; RUNNER_TEMP = $env:RUNNER_TEMP }
+            $env:LIVE = '.github/live.ps1'
+            $env:SCRIPT = 'stub.ps1'
+            $env:PS_EXE = $script:hostExe
+            $env:RUNNER_TEMP = $root
+            Push-Location $dir
+            try {
+                $ErrorActionPreference = 'Continue'
+                $output = & pwsh.exe -NoProfile -File $step 2>&1 | Out-String
+                [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output; Root = $root }
+            } finally {
+                Pop-Location
+                foreach ($name in $saved.Keys) {
+                    if ($null -eq $saved[$name]) { Remove-Item -Path "env:$name" -ErrorAction SilentlyContinue }
+                    else { Set-Item -Path "env:$name" -Value $saved[$name] }
+                }
+            }
+        }
+    }
+
+    It 'hands the paths and the PowerShell to the check and returns its exit code <CheckExit>' -ForEach @(
+        @{ CheckExit = 0 }
+        @{ CheckExit = 1 }
+    ) {
+        $result = Invoke-LiveCheck -CheckExit $CheckExit
+        $result.Output | Should -Match 'Script=\.\\stub\.ps1' -Because $result.Output
+        $result.Output | Should -Match ('Root=' + [regex]::Escape($result.Root))
+        $result.Output | Should -Match ('Ps=' + [regex]::Escape($script:hostExe))
+        $result.Output | Should -Match ('Version=' + [regex]::Escape($PSVersionTable.PSVersion.ToString()))
+        $result.ExitCode | Should -Be $CheckExit -Because $result.Output
     }
 }
 
@@ -348,17 +403,19 @@ Describe 'live job: the -Status run' {
         function Invoke-LiveStep([int]$ScriptExit, [string[]]$Lines, [string[]]$ErrorLines = @()) {
             $dir = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
             New-Item -ItemType Directory -Path $dir | Out-Null
-            $body = @('param([switch]$Status)') + $Lines + $ErrorLines + @('"Status=$Status"', "exit $ScriptExit")
+            $printed = @($Lines | ForEach-Object { '[Console]::Out.WriteLine("' + $_ + '")' })
+            $body = @('param([switch]$Status)') + $printed + $ErrorLines + @('"Status=$Status"', "exit $ScriptExit")
             [System.IO.File]::WriteAllText((Join-Path $dir 'stub.ps1'), (($body -join "`r`n") + "`r`n"))
             $step = Join-Path $dir 'live-step.ps1'
             $text = "`$ErrorActionPreference = 'Stop'`n" + (Get-StepRunScript 'Run the script with -Status on the real system') + "`n"
             [System.IO.File]::WriteAllText($step, $text)
-            $saved = @{ SCRIPT = $env:SCRIPT }
+            $saved = @{ SCRIPT = $env:SCRIPT; PS_EXE = $env:PS_EXE }
             $env:SCRIPT = 'stub.ps1'
+            $env:PS_EXE = (Get-Process -Id $PID).Path
             Push-Location $dir
             try {
                 $ErrorActionPreference = 'Continue'
-                $output = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $step 2>&1 | Out-String
+                $output = & pwsh.exe -NoProfile -File $step 2>&1 | Out-String
                 [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output }
             } finally {
                 Pop-Location
@@ -372,7 +429,7 @@ Describe 'live job: the -Status run' {
 
     It 'passes the output and exit code of <Case> through to the job' -ForEach @(
         @{ Case = 'a run that ends well'; ScriptExit = 0; Lines = @('Name   MSI     Mode', 'Fake NIC   Default   Line IRQ 5'); Valid = $true }
-        @{ Case = 'a run that writes to stderr and ends well'; ScriptExit = 0; Lines = @('Name   MSI     Mode'); ErrorLines = @("Write-Error 'soft problem'", "[Console]::Error.WriteLine('note')"); Valid = $true }
+        @{ Case = 'a run that writes to stderr and ends well'; ScriptExit = 0; Lines = @('Name   MSI     Mode'); ErrorLines = @("Write-Error 'soft problem'", '[Console]::Error.WriteLine("note")'); Valid = $true }
         @{ Case = 'a run that fails'; ScriptExit = 1; Lines = @('ERROR: boom'); Valid = $false }
         @{ Case = 'a run that prints ERROR: and still exits 0'; ScriptExit = 0; Lines = @('ERROR: boom'); Valid = $false }
     ) {
