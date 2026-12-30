@@ -54,8 +54,10 @@ there is none.
 
 **The `live` job runs the script with `-Status` on the real system of three hosted images (`windows-2022`, `windows-2025`,
 `windows-11-arm`), under Windows PowerShell 5.1 as `Run.bat` does, and only warns: it is `continue-on-error`, outside the
-`release` job's `needs:` and in no ruleset.** Every script of the family takes `-Status`, which changes nothing and needs no
-elevation, so the job takes the name from `github.event.repository.name` and needs no input. It fails on a non-zero exit code or an
+`release` job's `needs:` and in no ruleset.** Every script of the family takes `-Status`, which changes nothing, so the job takes the name
+from `github.event.repository.name` and needs no input. Five of them skip the elevation check for `-Status`;
+`timer-resolution-utility` checks it first, so its `-Status` asks for UAC on a machine that is not elevated - the hosted
+runner is elevated, so the job never sees that prompt. It fails on a non-zero exit code or an
 `ERROR:` line in the output. It skips at step level when the repository holds no `<repo name>.ps1`, as this one does. A probe on
 2026-12-30 (msi-mode-utility, branch `probe/live-status`) found 1, 3 and 2 PCI devices with an `Interrupt Management` key on the
 three images, all already in MSI mode: the run proves the scan and the table against the real `Get-PnpDevice`,
