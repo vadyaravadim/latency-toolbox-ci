@@ -150,6 +150,42 @@ jobs:
         run: |
           & $env:PS_EXE -NoProfile -ExecutionPolicy Bypass -Command '$PSVersionTable.PSVersion.ToString(); "Pester " + (Import-Module $env:MODULE_PSD1 -PassThru).Version; Invoke-Pester -Path . -CI'
           exit $LASTEXITCODE
+  live:
+    name: live (${{ matrix.os }})
+    permissions:
+      contents: read
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    env:
+      SCRIPT: ${{ github.event.repository.name }}.ps1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Find the script
+        id: script
+        shell: pwsh
+        run: |
+          if (Test-Path -LiteralPath ".\$env:SCRIPT") {
+            "present=1" >> $env:GITHUB_OUTPUT
+          } else {
+            "::notice::No $env:SCRIPT in this repository, so the live run does not run."
+          }
+      - name: Run the script with -Status on the real system
+        if: steps.script.outputs.present == '1'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\$env:SCRIPT" -Status 2>&1 | ForEach-Object { "$_" }
+          $code = $LASTEXITCODE
+          $out
+          "exit code: $code"
+          if ($code -ne 0 -or ($out -match '^ERROR:')) { exit 1 }
   release:
     needs: [psanalyzer, ascii, pester]
     if: github.ref_type == 'tag'
